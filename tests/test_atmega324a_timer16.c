@@ -22,16 +22,16 @@ static struct action {
 	{Record, 0, 0}, {Check, 1, 200}, {Check, 1, 200},
 	{Check, 0, 310}, {Check, 0, 311},
 	{Check, 1, 510}, {Ignore, 0, 0}, {Check, 1, 710}, {Check, 1, 710},
-	{Check, 0, 820}, {Check, 0, 821},
+	{Check, 0, 820}, {Check, 0, 820},
 	{Check, 1, 1022},
 
 	/* Phase-correct, 9-bit: WGM 2. Very like WGM 1 so change OCR as well. */
 
 	{Record, 0, 0}, {Check, 1, 300}, {Check, 1, 300},
-	{Check, 0, 721}, {Check, 0, 723},
+	{Check, 0, 721}, {Check, 0, 722},
 	{Check, 1, 1023}, {Ignore, 0, 0},   // Firmware waggle at overflow
 	// OCR1B changed to 400 here.
-	{Check, 1, 1423}, {Check, 1, 1423}, {Check, 0, 1643},
+	{Check, 1, 1322}, {Check, 1, 1322}, {Check, 0, 1643},
 
 	/* Phase-correct, 10-bit: WGM 3. Start with TCNT = 400 OCR1B = 500
 	 * so reported counts are all 400 less than cycle counts.
@@ -40,7 +40,7 @@ static struct action {
 	{Record, 0, 0}, {Check, 0, 422}, {Check, 1, 521}, {Check, 1, 521},
 	{Check, 0, 1567}, {Check, 0, 1567},
 	// OCR1B changed to 100 here, counting down, takes effect at TOP
-	{Check, 1, 1968}, {Check, 1, 1968},
+	{Check, 1, 2568}, {Check, 1, 2568},
 	{Stop, 0}};
     
 static int index, stage = -1, step;
