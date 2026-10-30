@@ -40,7 +40,26 @@ enum {
 	IOPORT_IRQ_COUNT
 };
 
-#define AVR_IOPORT_OUTPUT 0x100
+// Values for IOPORT_IRQ_PIN0 - IOPORT_IRQ_PIN7 are 0/1 combined with flags.
+
+enum {
+	// Externally visible, so that when combined with the value, the state
+	// of the pin drivers is known.
+
+	AVR_IOPORT_WEAK 	= (1 << 8),  // Pin drive is weak (pull-up).
+	AVR_IOPORT_FLOATING	= (1 << 9),  // Pin is floating.
+
+	// These flags are internal, and not seen by other IRQ subscribers.
+
+	AVR_IOPORT_OUTPUT	= (1 << 16), // Output value.
+	AVR_IOPORT_PORT_OV	= (1 << 17), // Peripheral overrides PORT (sticky).
+	AVR_IOPORT_DDR_OV	= (1 << 18), // Peripheral overrides DDR (sticky).
+	AVR_IOPORT_FORCE	= (1 << 19), // Peripheral's DDR bit and specials.
+	AVR_IOPORT_NO_OV	= (1 << 20), // Unasserted overrides off.
+	AVR_IOPORT_LOCAL	= (1 << 21), // IRQ raised by port code.
+
+	AVR_IOPORT_IFLAGS   = (0x3f << 16)
+};
 
 // add port name (uppercase) to get the real IRQ
 #define AVR_IOCTL_IOPORT_GETIRQ(_name) AVR_IOCTL_DEF('i','o','g',(_name))
@@ -78,8 +97,7 @@ typedef struct avr_ioport_state_t {
  *
  */
 typedef struct avr_ioport_external_t {
-	unsigned long name : 7,
-		mask : 8, value : 8;
+	unsigned long mask : 8, value : 8;
 } avr_ioport_external_t;
 
 // add port name (uppercase) to set default input pin IRQ values
@@ -89,7 +107,7 @@ typedef struct avr_ioport_external_t {
  * pin structure
  */
 typedef struct avr_iopin_t {
-	uint16_t port : 8;			///< port e.g. 'B'
+	uint16_t port : 8;		///< port e.g. 'B'
 	uint16_t pin : 8;		///< pin number
 } avr_iopin_t;
 #define AVR_IOPIN(_port, _pin)	{ .port = _port, .pin = _pin }
@@ -111,10 +129,12 @@ typedef struct avr_ioport_t {
 	// Mask and shift for PCINTs.  This is needed for chips like the 2560
 	// where PCINT do not align with IRQs.
 
-	uint8_t 	mask;
 	int8_t 		shift;
+	uint8_t 	mask;
 
-	uint8_t 	irqing;		// Suppress chatter during IRQ generation.
+	// Bit masks for peripheral overrides.
+
+	uint8_t 	port_ov, effective_port, ddr_ov, effective_ddr;
 
 	// This represent the default IRQ value when
 	// the port is set as input.

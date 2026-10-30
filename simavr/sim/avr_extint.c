@@ -120,14 +120,17 @@ void avr_extint_set_strict_lvl_trig(avr_t * avr, uint8_t extint_no, uint8_t stri
 static void avr_extint_irq_notify(struct avr_irq_t * irq, uint32_t value, void * param)
 {
 	avr_extint_t * p = (avr_extint_t *)param;
-	avr_t * avr = p->io.avr;
+	avr_t        * avr = p->io.avr;
+	int            up, down;
+	uint8_t        isc_bits, mode;
 
-	int up = !irq->value && value;
-	int down = irq->value && !value;
+	value &= 0xff;
+	mode = irq->value & 0xff;
+	up = !mode && value;
+	down = mode && !value;
 
-	// ?? uint8_t isc_bits = p->eint[irq->irq + 1].isc->reg ? 2 : 1;
-	uint8_t isc_bits = p->eint[irq->irq].isc[1].reg ? 2 : 1;
-	uint8_t mode = avr_regbit_get_array(avr, p->eint[irq->irq].isc, isc_bits);
+	isc_bits = p->eint[irq->irq].isc[1].reg ? 2 : 1;
+	mode = avr_regbit_get_array(avr, p->eint[irq->irq].isc, isc_bits);
 
 	// Asynchronous interrupts, eg int2 in m16, m32 etc. support only down/up
 	if (isc_bits == 1)
@@ -242,4 +245,3 @@ void avr_extint_init(avr_t * avr, avr_extint_t * p)
 
 	avr_io_setirqs(&p->io, AVR_IOCTL_EXTINT_GETIRQ(), EXTINT_COUNT, NULL);
 }
-

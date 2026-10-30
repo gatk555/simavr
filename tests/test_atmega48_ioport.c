@@ -114,17 +114,19 @@ static void reg_read(struct avr_irq_t *irq, uint32_t value, void *param)
 /* This string should be sent by the firmware. */
 
 static const char *expected =
-    "P<2A P<30 F<03 I<20 P<20 J<03 J<00 P<28 | K | P<B8 ";
+    "P<2A P<30 F<03 I<24 P<24 J<03 J<00 P<2C | K | P<B8 ";
 
 /* This string is expected in variable log. */
 
 static const char *log_expected =
-    "BD-01 d-0F P-00 o-0A P-0A I-0A 5-01 o-09 P-29 d-3C 5-00 P-09 o-F0 5-01 "
+    "BD-01 d-0F o-0A P-0A I-0A P-2A 5-01 o-09 P-29 d-3C 5-00 P-09 "
+	"o-F0 5-01 "
     "P-30 I-30 "                                // Interrupts off testing.
-    "o-E0 P-20 I-20 I-20 "                      // External interrupt test.
-    "d-03 o-01 P-21 o-03 P-23 o-00 P-28 I-28 "  // Pin change interrupt test.
+    "d-38 o-E0 P-34 P-24 I-24 I-24 "			// External interrupt test.
+    "d-03 5-201 o-01 P-25 o-03 P-27 o-00 "		// Pin change interrupt test.
+	"P-2F P-2C I-2C 5-01 "
     "BD-FF "                                    // iomem IRQ test.
-    "BD-02 5-00 P-98 I-98 5-01 ";				// IOPORT_IRQ_PIN_ALL_IN.
+    "BD-02 5-00 P-98 I-98 P-B8 5-01 ";			// IOPORT_IRQ_PIN_ALL_IN.
 
 int main(int argc, char **argv) {
 	avr_t             *avr;

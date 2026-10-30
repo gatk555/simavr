@@ -172,11 +172,10 @@ avr_clear_sticky_interrupt(
 	if (vector->pending) {
 		vector->pending = 0;
 		avr_raise_irq(vector->irq + AVR_INT_IRQ_PENDING, 0);
-		avr_raise_irq_float(avr->interrupts.irq + AVR_INT_IRQ_PENDING,
-							avr_has_pending_interrupts(avr) ?
-								avr_int_pending_read_at(
-									&avr->interrupts.pending, 0)->vector : 0,
-							avr_has_pending_interrupts(avr));
+		avr_raise_irq(avr->interrupts.irq + AVR_INT_IRQ_PENDING,
+			avr_has_pending_interrupts(avr) ?
+				avr_int_pending_read_at(
+					&avr->interrupts.pending, 0)->vector : 0);
 	}
 	if (vector->raised.reg)
 		avr_regbit_clear(avr, vector->raised);

@@ -32,6 +32,7 @@
 #include "sim_avr.h"
 #include "sim_time.h"
 #include "sim_utils.h"
+#include "avr_ioport.h"
 #include "sim_core_config.h"
 
 DEFINE_FIFO(avr_vcd_log_t, avr_vcd_fifo);
@@ -213,13 +214,20 @@ again:
 	avr_vcd_log_t log = avr_vcd_fifo_read_at(&vcd->log, 0);
 	uint64_t stamp = log.when;
 	while (!avr_vcd_fifo_isempty(&vcd->log)) {
+		uint32_t floating;
+
 		log = avr_vcd_fifo_read_at(&vcd->log, 0);
 		if (log.when != stamp)	// leave those in the FIFO
 			break;
 		// we already have it
 		avr_vcd_fifo_read_offset(&vcd->log, 1);
 		avr_vcd_signal_p signal = &vcd->signal[log.sigindex];
-		avr_raise_irq_float(&signal->irq, log.value, log.floating);
+
+		// This assumes it is an GPIO pin.
+
+		floating =
+			(log.floating && signal->size == 1) ? AVR_IOPORT_FLOATING : 0;
+		avr_raise_irq(&signal->irq, log.value + floating);
 	}
 
 	if (avr_vcd_fifo_isempty(&vcd->log)) {
@@ -394,37 +402,25 @@ avr_vcd_close(
 }
 
 static char *
-_avr_vcd_get_float_signal_text(
-		avr_vcd_signal_t * s,
-		char * out)
-{
-	char * dst = out;
-
-	if (s->size > 1)
-		*dst++ = 'b';
-
-	for (int i = s->size; i > 0; i--)
-		*dst++ = 'x';
-	if (s->size > 1)
-		*dst++ = ' ';
-	*dst++ = s->alias[0];
-	*dst = 0;
-	return out;
-}
-
-static char *
 _avr_vcd_get_signal_text(
 		avr_vcd_signal_t * s,
-		char * out,
-		uint32_t value)
+		char			 * out,
+		uint32_t		   value,
+		uint32_t		   floating)
 {
 	char * dst = out;
 
 	if (s->size > 1)
 		*dst++ = 'b';
 
-	for (int i = s->size; i > 0; i--)
-		*dst++ = value & (1 << (i-1)) ? '1' : '0';
+	for (int i = s->size; i > 0; i--) {
+		if (floating == (uint32_t)-1)
+			*dst++ = 'x'; // Initial values
+		else if (s->size == 1 && floating)
+			*dst++ = 'z';
+		else
+			*dst++ = value & (1 << (i-1)) ? '1' : '0';
+	}
 	if (s->size > 1)
 		*dst++ = ' ';
 	*dst++ = s->alias[0];
@@ -474,13 +470,8 @@ avr_vcd_flush_log(
 		// mark this trace as seen for this timestamp
 		seen |= (1 << l.sigindex);
 		fprintf(vcd->output, "%s\n",
-				l.floating ?
-					_avr_vcd_get_float_signal_text(
-							&vcd->signal[l.sigindex],
-							out) :
-					_avr_vcd_get_signal_text(
-							&vcd->signal[l.sigindex],
-							out, l.value));
+				_avr_vcd_get_signal_text(&vcd->signal[l.sigindex],
+										 out, l.value, l.floating));
 	}
 
    fflush(vcd->output);
@@ -526,7 +517,7 @@ _avr_vcd_notify(
 		.sigindex = irq->irq,
 		.when = vcd->avr->cycle,
 		.value = value,
-		.floating = !!(avr_irq_get_flags(irq) & IRQ_FLAG_FLOATING),
+		.floating = ((value & AVR_IOPORT_FLOATING) != 0),
 	};
 	if (avr_vcd_fifo_isfull(&vcd->log)) {
 		AVR_LOG(vcd->avr, LOG_WARNING,
@@ -637,7 +628,7 @@ avr_vcd_start_with_comment(
 		char out[48];
 
 		fprintf(vcd->output, "%s\n",
-				_avr_vcd_get_float_signal_text(s, out));
+				_avr_vcd_get_signal_text(s, out, 0, (uint32_t)-1));
 	}
 	fprintf(vcd->output, "$end\n");
 	avr_cycle_timer_register(vcd->avr, vcd->period, _avr_vcd_timer, vcd);

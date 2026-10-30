@@ -66,7 +66,6 @@ enum {
 	AVR_MMCU_TAG_VCD_SRAM_16,
 	AVR_MMCU_TAG_VCD_IO_IRQ,
 	AVR_MMCU_TAG_PORT_EXTERNAL_PULL,
-	AVR_MMCU_TAG_PORT_NO_PULL,
 };
 
 enum {
@@ -342,13 +341,6 @@ struct avr_mmcu_vcd_ioirq_t {
 	AVR_MCU_LONG(AVR_MMCU_TAG_VCC, (_vcc));\
 	AVR_MCU_LONG(AVR_MMCU_TAG_AVCC, (_avcc));\
 	AVR_MCU_LONG(AVR_MMCU_TAG_AREF, (_aref));
-
-/*!
- * This tag stops the simulator from guessing the state of pins with
- * pull-ups enabled.
- */
-
-#define AVR_MCU_PORT_NO_PULL AVR_MCU_BYTE(AVR_MMCU_TAG_PORT_NO_PULL, 0)
 
 /*!
  * Sets the MCU type and speed.

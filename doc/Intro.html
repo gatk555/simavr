@@ -12,6 +12,18 @@ This is a guide to getting started with
 "a lean and mean Atmel AVR simulator".
 It describes how to load and run AVR firmware in the simulator
 and how to begin writing code that simulates the rest of the circuit.
+To suggest improvements or seek clarification,
+please create an "Issue" on the github site.
+<P>
+To use
+<I>simavr,</I>
+it must be installed.
+Pre-built binaries are made available by some Linux distributions
+and the latest version built for common OSs
+can usually be downloaded from the Github site,
+starting with the "Actions" link.
+Notes on building from source are included at
+<A href="#build">the end of this page</A>.
 <P>
 Before using
 <I>simavr,</I>
@@ -27,24 +39,6 @@ when using <I>gcc-avr</I> but are not essential.
 If another language is used,
 <A href="#mmcu">some features</A>
 will be unavailable, or require extra work.
-<P>
-The GNU version of Make and GCC are required for building from source.
-On Windows, the MINGW64 flavour of the MSYS2 environment is currently
-preferred for building, but other tools may work.  Install these packages:
-<PRE>
-  make mingw-w64-x86_64-toolchain mingw-w64-x86_64-libelf mingw-w64-x86_64-libdwarf
-  mingw-w64-x86_64-avr-toolchain mingw-w64-x86_64-freeglut
-</PRE>
-On a Macintosh, use Homebrew and install:
-<PRE>
-  make libelf freeglut patchelf osx-cross/avr avr-gcc@9 avr-binutils
-</PRE>
-With the right tools installed building is then just "make" in the top-level
-source directory.
-<P>
-More information on building
-from source can be found in the PDF manual or
-the Bulid Guide page of the github Wiki.
 <P>
 Suppose you have downloaded and (if necessary) built simavr.
 Now what?
@@ -276,7 +270,7 @@ of the GNU debugger,
 <I>avr-gdb.</I>
 Start
 <I>run_avr</I>
-as usual, with the extra option
+as usual but with the extra option
 <I>--gdb</I>
 and put the process in the background.
 Then start
@@ -438,8 +432,12 @@ Pointers to structures
 (<I>struct avr_irq_t</I>)
 serve as "handles" to events and operations within the simulator.
 Each peripheral, including the 8-bit GPIO ports,
-has a list of IRQs that it publishes and
-the first step in connecting code to the simulation is to obtain an
+has a list of IRQs that it publishes.
+To see all the defined IRQs for a MCU:
+<PRE>
+  run_avr -m atmega48 --list-irqs
+</PRE>
+The first step in connecting code to the simulation is to obtain an
 IRQ pointer.
 This is how to get access to the state of the 8 PORTB pins of an AVR:
 <PRE>
@@ -470,136 +468,83 @@ In
 <I><A href="https://raw.githubusercontent.com/buserror/simavr/refs/heads/master/simavr/sim/avr_ioport.c">
     avr_ioport.c
 </A></I>
-that IRQ's name is shown as "8>port".
+that IRQ's name is shown as "8>all".
 That means it is associated with 8 bits of data and the transfer direction
 is from the MCU to the outside.
-An external function must be connected to this IRQ to see the output value
-that has been set for the port.
+An external function must be connected to this IRQ to see the pin values
+for the port.
+(During initialisation, the IRQ name is expanded to "8>avr.portb.all".)
 <PRE>
 // This function will be called when the pin state changes.
 
-static void d_out_notify(avr_irq_t *irq, uint32_t value, void *param)
+static void d_notify(avr_irq_t *irq, uint32_t value, void *param)
 {
 	// Do something with param and value ...
 }
 
         // ... back in main program initialisation.
 
-	avr_irq_register_notify(pins_handle, d_out_notify, param);
+	avr_irq_register_notify(pins_handle, d_notify, param);
 </PRE>
 The third argument is a void pointer that is passed through to the
 called function.
 Usually it will be a pointer to a program structure representing the
 connections to the port.
-If the pin assignments to input or output are not fixed for the duration
-of execution it is also necessary to track the port direction register.
-Here the code is connected to the
-IOPORT_IRQ_REG_PORT and IOPORT_IRQ_DIRECTION_ALL IRQS,
-which give access to the data direction and output registers for the port.
+<P>
+The first 8 GPIO IRQ's are assigned to individual pins and are bi-directional.
+External code may use the IRQ to monitor pin state,
+or to input new values.
+(The infinite recursion hazard is mitigated by blocking attemps to call an IRQ
+that is already active.)
+These IRQ's are the way to do bitwise digital input and output,
+using the function
+<I>avr_raise_irq()</I>
+to pass values into the simulation.
+In this example an externally simulated circuit provides voltages
+for the pins.  They are converted to digital and passed into the AVR.
 <PRE>
-/* Notification of output to a port. This is called whenever the output
- * or data direction registers are written.  Writing to the input register
- * to toggle output register bits is handled internally by simavr
- * and appears as an output register change.
- *
- * New pin values are calculated ignoring pullups, including simavr's
- * external pullup feature - the panel provides "strong" inputs.
- */
-
-static void d_out_notify(avr_irq_t *irq, uint32_t value, void *param)
+void ng_data(pvecvaluesall vdata, int numvecs, int ident, void *userdata)
 {
-    struct port *pp;
-    uint8_t      ddr, out;
+    Ctx     *ctx = (Ctx *)userdata;
+    Pin     *p;
+    int      i;
 
-    pp = (struct port *)param;
-    if (irq->irq == IOPORT_IRQ_DIRECTION_ALL) {
-        ddr = pp->ddr = (uint8_t)value;
-        out = pp->output;
-    } else {
-        ddr = pp->ddr;
-        out = pp->output = (uint8_t)value;
+    for (i = 0; i < vdata->veccount; ++i) {
+        p = node_to_Pin(ctx, vdata->vecsa[i]->name);
+        if (p && p->state == D_in)
+            avr_raise_irq(p->dirq, vdata->vecsa[i]->creal > (VCC / 2));
     }
-    pp->actual = (out & ddr) | (pp->actual & ~ddr);
-    Bfp->new_value(PORT_HANDLE(pp, 0), pp->actual);
 }
-
-...
-
-        ioctl = (uint32_t)AVR_IOCTL_IOPORT_GETIRQ(port_letter);
-        base_irq = avr_io_getirq(avr, ioctl, 0);
-
-...
-
-	if (base_irq != NULL) {
-            /* Some port letters are skipped. */
-
-...
-
-            avr_irq_register_notify(base_irq + IOPORT_IRQ_REG_PORT,
-                                    d_out_notify, pp);
-            avr_irq_register_notify(base_irq + IOPORT_IRQ_DIRECTION_ALL,
-                                    d_out_notify, pp);
-
 </PRE>
-The handler combines input and output values to produce a single byte value
-for the circuit.
-Working directly with the direction and output registers is one way
-to ensure that
-<A href="#pullups">pull-up simulation</A>
-does not alter the result (more below).
-That code takes advantage of two additional features of IRQs:
-each peripheral IRQ includes its own selector value
+The value for these IRQs should be 0 or 1.
+When they are raised by the MCU,
+either of two flag bits may be ORed with 0 or 1 to indicate
+resistive or non-existent drive:
+AVR_IOPORT_WEAK and AVR_IOPORT_FLOATING.
+A new input value will override the state of such pins,
+but will be ignored if there is strong MCU output.
+To immediately override weak or high-impedance pin states,
+raise the IRQ from a 0-cycle
+<A href="#timer">timer callback</A>,
+as attempts to re-raise an IRQ in its own handler are silently ignored.
+<P>
+If other digital peripherals and pin-change interrupts on a port are not used,
+it is possible to delay setting new input values until the firmware reads them.
+A handler for the IOPORT_IRQ_REG_PIN IRQ will be called when the port is read.
+New pin values can then be set in the handler.
+<P>
+Byte-wide input to a port may be set with the IOPORT_IRQ_PIN_ALL_IN IRQ.
+<P>
+There two additional features of IRQs that may be useful.
+Each peripheral IRQ includes its own selector value
 (<I>irq->irq;</I>)
 and the IRQs for any one peripheral form an array
 (there are some exceptions),
 so it is really only necessary to call
 <I>avr_io_getirq()</I>
 once for each peripheral used.
-(Another useful feature is that the IRQ structure contains the value passed
-on the previous call, so it easy to detect changes.)
-<P>
-The first 8 GPIO IRQ's are assigned to individual pins and are bi-directional.
-(There is an infinite recursion hazard!)
-These IRQ's are the way to do bitwise digital input and
-<I>avr_raise_irq()</I>
-is the usual way to pass values into the simulation.
-A simplified example:
-<PRE>
-    unsigned int             changed, mask, dirty, i;
-
-    changed = value ^ pp->actual;
-    if (changed) {
-        /* Scan for changed bits. */
-
-        for (i = 0, mask = 1; i < 8; ++i, mask <<= 1) {
-            if (mask & changed) {
-                    int bit;
-
-...
-
-                    bit = ((value & mask) != 0);
-
-                    /* Push changed bit into simavr.
-                     * The first 8 IRQs set individual bits.
-                     */
-
-                    avr_raise_irq(pp->base_irq + i, bit);
-
-</PRE>
-If pin-change interrupts on a port and other digital peripherals are not used,
-it is possible to delay setting new input values until the firmware reads them.
-A handler for the IOPORT_IRQ_REG_PIN IRQ will be called when the port is read.
-New pin values can be set in the handler.
-<P id="pullups">
-The port simulation includes the pull-up resistors that are included
-in the AVR hardware or may be part of the external circuit.
-That may be sometimes be useful, but can also lead to unexpected results,
-as the interface does not represent the strength of inputs.
-If unwanted, the pull-up simulation may disabled by
-the AVR_MCU_PORT_NO_PULL macro, or in code:
-<PRE>
-  avr->options.no_pullups = 1;
-</PRE>
+Another useful feature is that the IRQ structure contains the value passed
+on the previous call, so it easy to detect changes.
 
 <H5>Connecting IRQs.</H5>
 One other option for IRQs is to connect two together as
@@ -627,7 +572,7 @@ There is nothing in Simavr that connects the two, so it would allow you
 to do digital output on a pin that you are simultaneously using for
 analogue input.
 <P>
-This fragment shows the IRQs used for analogue input to the ADC.
+This fragment shows an IRQ used for analogue input to the ADC.
 <PRE>
 	avr_irq_t *ADC_base_irq;
 
@@ -638,6 +583,8 @@ This fragment shows the IRQs used for analogue input to the ADC.
 	avr_raise_irq(ADC_base_irq + n, millivolts); // Set ADCn
 
 </PRE>
+There are also IRQs to set the external reference levels, VCC, AVCC and AREF.
+<P>
 As with the GPIO ports, there is an outbound IRQ, ADC_IRQ_OUT_TRIGGER,
 whose handler will be called when analogue input is sampled,
 and a new value can be set in the handler.
@@ -686,12 +633,13 @@ the firmware sees its registers, and the program using <I>libsimavr</I>
 plays the USB host, moving packets in and out of the endpoints with IOCTLs.
 See <A href="USB.html">USB in simavr</A>.
 
-<H5>Simavr Timers.</H5>
+<H5 id="timer">Simavr Timers.</H5>
 The implementation of peripherals such as serial communications and the ADC
 (and the AVR's own timers!) requires timed events that are independent
 of the firmware but must be synchronised with its execution.
 The same interface can be used when simulating external circuitry.
-Like IRQs, this is a callback interface.
+To register a function for timed callback use
+<I>avr_cycle_timer_register()</I> or <I>avr_cycle_timer_register_usec()</I>.
 This example from device simulation
 <I>simavr/examples/parts/hd44780.c</I>
 also shows how external simulation code can also create and use its own IRQs.
@@ -708,6 +656,9 @@ _hd44780_busy_timer(
 }
 
 ...
+	/* Register callbacks on all our IRQs */
+	b->irq = avr_alloc_irq(&avr->irq_pool, 0, IRQ_HD44780_COUNT, irq_names)
+...
 
 	if (delay) {
 		hd44780_set_flag(b, HD44780_FLAG_BUSY, 1);
@@ -716,8 +667,8 @@ _hd44780_busy_timer(
 			_hd44780_busy_timer, b);
 	}
 </PRE>
-The return value from a timer function specifies when and if it will be
-called again.
+If a timer function returns a non-zero value, it will be called again
+after those AVR cycles, if zero it must be re-registered to run again.
 The
 <I>avr_cycle_timer_register()</I>
 function specifies the delay in clock cycles rather than time.
@@ -738,9 +689,7 @@ similar to the Unix
 system call.
 The IOCTL values are defined in each peripheral's header file.
 One example is the AVR_IOCTL_IOPORT_SET_EXTERNAL() macro
-that returns the IOCTL for setting
-<A href="#pullups">external pullup</A>
-values on a GPIO port.
+that returns the IOCTL for setting external pullup values on a GPIO port.
 
 <H5>Other features.</H5>
 For many applications, the few function calls shown above are
@@ -759,24 +708,22 @@ so that execution occurs in approximately real time.
 A different run function is needed to run at full speed,
 as in this example.
 As before, it needs to be called in a loop until simulation ends.
+FIXME - see  b6a328117156a89b78454c3fe443d701fd1f19bb FIXME
 <PRE>
 static int my_avr_run(avr_t *avr)
 {
     avr_cycle_count_t sleep;
-    uint16_t          new_pc;
 
     if (avr->state == cpu_Stopped)
         return avr->state;
 
-    new_pc = avr->pc;
     if (avr->state == cpu_Running)
-        new_pc = avr_run_one(avr);
+        avr->pc = avr_run_one(avr);
 
     // Run the cycle timers, get the suggested sleep time
     // until the next timer is due.
 
     sleep = avr_cycle_timer_process(avr);
-    avr->pc = new_pc;
 
     if (avr->state == cpu_Sleeping) {
         if (!avr->sreg[S_I]) {
@@ -826,7 +773,37 @@ Interrupts can be raised with
 <I>avr_raise_interrupt()</I>
 and controlled using other functions defined in
 <I><A href="https://raw.githubusercontent.com/buserror/simavr/refs/heads/master/simavr/sim/sim_interrupts.h">
-    sim_interrupts.h.
+ sim_interrupts.h.
 </A></I>
+
+<H4 id="build">Building from source.</H4>
+The GNU version of Make and either GCC or Clang are required
+for building from source.
+The
+<I>libelf</I>
+library is highly recommended as it is needed to load AVR binaries in the
+usual ELF format.
+The
+<I>libdwarf</I>
+library is recommended when using execution tracing
+(
+<I>run-avr --trace</I>
+) with ELF binaries.
+With the right tools installed, building is just "make" in the top-level
+source directory.
+<P>
+On Windows, the UCRT64 flavour of the MSYS2 environment is currently
+preferred for building, but other tools may work.  Install these packages:
+<PRE>
+  make mingw-w64-x86_64-toolchain mingw-w64-x86_64-libelf mingw-w64-x86_64-libdwarf
+  mingw-w64-x86_64-avr-toolchain mingw-w64-x86_64-freeglut
+</PRE>
+On a Macintosh, use Homebrew and install:
+<PRE>
+  make libelf freeglut patchelf osx-cross/avr avr-gcc@9 avr-binutils
+</PRE>
+More information on building
+from source can be found in the PDF manual or
+the Bulid Guide page of the github Wiki.
 </BODY>
 </HTML>  

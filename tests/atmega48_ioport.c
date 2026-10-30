@@ -15,11 +15,8 @@
 AVR_MCU(F_CPU, "atmega48");
 
 /* This program is very similar to atmega168_test.c, but runs with pull-ups
- * disabled, both by the next macro and by setting the PUD bit in MCUCR.
- * Comment out one or both to check that both ways work.
+ * disabled by setting the PUD bit in MCUCR.
  */
-
-AVR_MCU_PORT_NO_PULL; // Pull-ups disabled in simulator.
 
 static int uart_putchar(char c, FILE *stream) {
 	if (c == '\n')
@@ -83,14 +80,15 @@ int main()
 	EIMSK = 1;
 
 #ifdef NOTYET
-        /* Clear external interrupt flags, but INT0 (PD3) will
-         * immediately reset, as the pin is low.
-         */
+	/* Clear external interrupt flags, but INT0 (PD3) will
+	 * immediately reset, as the pin is low.
+	 */
 
-        EIFR = 0xff;
+	EIFR = 0xff;
 #endif
 	/* Turn off pin 4, signal the controlling program to raise pin 2. */
 
+	DDRD = 0x38;
 	PORTD = 0xe0;
 
 	/* Verify the interrupt flag is set. Result should be 3. */

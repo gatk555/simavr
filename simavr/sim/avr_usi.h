@@ -57,30 +57,31 @@ enum {
 typedef struct avr_usi_t {
 	avr_io_t	io;
 
-	avr_io_addr_t	r_usicr;	// control register
-	avr_io_addr_t	r_usisr;	// status register
-	avr_io_addr_t	r_usidr;	// data register
-	avr_io_addr_t	r_usibr;	// buffered data register
+	avr_io_addr_t		r_usicr;	// control register
+	avr_io_addr_t		r_usisr;	// status register
+	avr_io_addr_t	   	r_usidr;	// data register
+	avr_io_addr_t		r_usibr;	// buffered data register
 
-	avr_regbit_t 	usipf;		// stop condition flag
-	avr_regbit_t 	usidc;		// data collision flag
-	avr_regbit_t 	usiwm;		// wire mode
-	avr_regbit_t 	usics;		// clock source
-	avr_regbit_t 	usiclk;		// clock strobe
-	avr_regbit_t 	usitc;		// clock toggle
+	avr_regbit_t 		usipf;		// stop condition flag
+	avr_regbit_t 		usidc;		// data collision flag
+	avr_regbit_t		usiwm;		// wire mode
+	avr_regbit_t		usics;		// clock source
+	avr_regbit_t		usiclk;		// clock strobe
+	avr_regbit_t		usitc;		// clock toggle
 
-	uint32_t		port_ioctl;	// ioctl to use to get port
-	avr_regbit_t	pin_di;		// data in pin
-	avr_regbit_t	pin_do;		// data out pin
-	avr_regbit_t	pin_usck;	// clock pin
+	avr_regbit_t		pin_di;		// data in pin
+	avr_regbit_t		pin_do;		// data out pin
+	avr_regbit_t		pin_usck;	// clock pin
 
-	avr_irq_t      *toggle_irq; // Clock pins IRQ
+	avr_irq_t		   *toggle_irq; // Clock pins IRQ
 
-	avr_int_vector_t usi_start;	// start condition interrupt
-	avr_int_vector_t usi_ovf;	// overflow interrupt
+	avr_int_vector_t	usi_start;	// start condition interrupt
+	avr_int_vector_t	usi_ovf;	// overflow interrupt
 
-	uint8_t		clock_high;	// clock phase
-	uint8_t		in_bit0;        // DI pin input value.
+	uint32_t			port_ioctl;	// ioctl to use to get port
+	uint8_t				clock_high;	// clock phase
+	uint8_t				in_bit0;	// DI pin input value.
+	avr_cycle_count_t	rose;		// Last time clock signal rose.
 } avr_usi_t;
 
 void avr_usi_init(avr_t * avr, avr_usi_t * port);

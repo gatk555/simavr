@@ -37,12 +37,9 @@ static avr_cycle_count_t awaitCallback(struct avr_t * avr,	avr_cycle_count_t whe
 }
 static void await_avr_usec(avr_t *avr, uint32_t usec) {
 	int looping = 1;
-	if (usec) {
-		avr_cycle_timer_register_usec(avr, usec, awaitCallback, &looping);
-	}
-	else {//Single cycle
-		avr_cycle_timer_register(avr, 1UL, awaitCallback, &looping);
-	}
+	if (!usec)
+		usec = 1; // Ensure single cycle.
+	avr_cycle_timer_register_usec(avr, usec, awaitCallback, &looping);
 	while (looping) {
 		avr_run(avr);
 	}
@@ -79,7 +76,8 @@ typedef struct {
 	avr_t *avr;
 	i2c_bus_t bus;
 	avr_irq_t *irq;
-	uint8_t selected;
+	uint8_t selected;  // Address of the current/last slave.
+	uint8_t data_mode; // Desired state of data line.
 	struct chain_msgs *msg_chain;
 	int current_msg;
 	int cur_msg_byte;
@@ -111,39 +109,54 @@ static inline void msg_free( i2c_master *ma ) {
 //------------------------------------------------------------------------------
 static inline uint8_t twi_get_bus_state(i2c_master *ma) {
 	avr_ioport_state_t iostate;
+#if 0
 	avr_ioctl(ma->avr, AVR_IOCTL_IOPORT_GETSTATE(avr_i2c_port), &iostate);
 	uint8_t ret = (iostate.pin & (0x01U << avr_sda_bit)) ? 0b01U : 0;
 	ret |= (iostate.pin & (0x01U << avr_scl_bit)) ? 0b10U : 0;
 	return ret;
+#endif
+	return (ma->bus.slv_sda->value & 1) | ((ma->bus.slv_scl->value & 1) << 1);
 }
 
 static void twi_set_sda(i2c_master *ma, sda_mode_t mode) {
 	avr_ioport_state_t iostate;
 
+	ma->data_mode = mode;
 	switch (mode) {
 	case SDA_SEND_LOW:
 		avr_raise_irq(ma->irq + USI_IRQ_DI, 0);
-		ma->bus.slv_sda->flags |= IRQ_FLAG_STRONG;
+		//ma->bus.slv_sda->flags |= IRQ_FLAG_STRONG;
 		break;
 	case SDA_SEND_HIGH:
-		ma->bus.slv_sda->flags &= ~IRQ_FLAG_STRONG;
+	case SDA_LISTENING:
+		//ma->bus.slv_sda->flags &= ~IRQ_FLAG_STRONG;
 		avr_raise_irq(ma->irq + USI_IRQ_DI, 1);
 		break;
+#if 0
 	case SDA_LISTENING:
-		ma->bus.slv_sda->flags &= ~IRQ_FLAG_STRONG;
+		//ma->bus.slv_sda->flags &= ~IRQ_FLAG_STRONG;
 		avr_ioctl(ma->avr, AVR_IOCTL_IOPORT_GETSTATE(avr_i2c_port), &iostate);
 		if (!(iostate.ddr & (0x01U << avr_sda_bit)))
 			avr_raise_irq(ma->irq + USI_IRQ_DI, 1);//pullup only if MCU not outputing already
+#endif
 		break;
 	}
 }
 static void twi_set_scl(i2c_master *ma, uint8_t high) {
-	avr_irq_t *usi_scl = avr_io_getirq(ma->avr, AVR_IOCTL_USI_GETIRQ(), USI_IRQ_USCK);
 	if (high) {
-		do { //Wait till the User Flag used for stretching is cleared
+		if (ma->data_mode != SDA_LISTENING && !(ma->bus.slv_scl->value & 1)) {
+			// Sending: ensure that the data line is correct, as a release
+			// by the MCU after sending ACK may leave it high.
+
+			while (ma->data_mode != (ma->bus.slv_sda->value & 1)) {
+				avr_raise_irq(ma->irq + USI_IRQ_DI, ma->data_mode);
+				await_avr_usec(ma->avr, 0);
+			}
+		}
+		do { //Wait till stretching is cleared
 			avr_raise_irq(ma->irq + USI_IRQ_USCK, 1);
 			await_avr_usec(ma->avr, 0);
-		} while(usi_scl->value == 0);
+		} while ((ma->bus.slv_scl->value & 1) == 0);
 	} else {
 		avr_raise_irq(ma->irq + USI_IRQ_USCK, 0);
 	}
@@ -197,7 +210,7 @@ static void twi_send_stop(i2c_master *ma) {
 }
 
 static uint8_t twi_send_byte(i2c_master *ma, uint8_t byte) {
-	if (ma->bus.slv_scl->value) {
+	if (ma->bus.slv_scl->value & 1) {
 		await_avr_usec(ma->avr, 0);
 		twi_set_scl(ma, 0);
 	}
@@ -222,22 +235,21 @@ static uint8_t twi_send_byte(i2c_master *ma, uint8_t byte) {
 
 static uint8_t twi_read_byte(i2c_master *ma, uint8_t ack) {
 	register uint8_t shift_reg = 0;
-	if (ma->bus.slv_scl->value) {
-		await_avr_usec(ma->avr, 0);
-		twi_set_scl(ma, 0);
+
+	while (!(ma->bus.slv_scl->value & 0xff)) {
+		// Wait for release of hold on ACK count overflow.
+		await_avr_usec(ma->avr, 1);
 	}
-	await_avr_usec(ma->avr, 0);
 	twi_set_sda(ma, SDA_LISTENING);
 	for (int i = 8; i != 0; --i) {
-		shift_reg <<= 1;
 		await_avr_usec(ma->avr, 6); //Time for slave to change the line
 		twi_set_scl(ma, 1);
-		await_avr_usec(ma->avr, 3); //Reading in the peak of the SCL high period
+		shift_reg <<= 1;
 		shift_reg += !!(ma->bus.slv_sda->value & 0xff);
 		await_avr_usec(ma->avr, 3);
 		twi_set_scl(ma, 0);
 	}
-	await_avr_usec(ma->avr, 3); //Changing in the peak of the SCL low period
+	await_avr_usec(ma->avr, 1);
 	twi_set_sda(ma, (ack) ? SDA_SEND_LOW : SDA_SEND_HIGH);
 	await_avr_usec(ma->avr, 3);
 	twi_set_scl(ma, 1);
@@ -381,6 +393,10 @@ avr_cycle_count_t twi_receiveSomething(i2c_master *ma, uint8_t addr) {
 int main(int argc, char *argv[]) {
 	elf_firmware_t f = {};
 	const char *fname = "attiny85_i2cslave.axf";
+	static const struct avr_ioport_external_t pu = {
+		.mask = (1 << avr_sda_bit) | (1 << avr_scl_bit),
+		.value = 0xff
+	};
 
 	printf("Firmware pathname is %s\n", fname);
 	elf_read_firmware(fname, &f);
@@ -403,14 +419,18 @@ int main(int argc, char *argv[]) {
 	avr->fuse[AVR_FUSE_HIGH] = 0xDF;
 	avr->fuse[AVR_FUSE_EXT] = 0xFF;
 
+	//avr->log = LOG_TRACE;
 	// even if not setup at startup, activate gdb if crashing
 	avr->gdb_port = 1234;
-	// avr->log = 4;
 	if (0) {
 		avr->state = cpu_Stopped;
 		avr_gdb_init(avr);
 	}
 	avr_set_console_register(avr, 0x31/*GPIOR0*/);
+
+	// Set pull-ups on the clock and data lines.
+
+	avr_ioctl(avr, AVR_IOCTL_IOPORT_SET_EXTERNAL(avr_i2c_port), (void *)&pu);
 
 	i2c_master master;
 	i2c_master_init(avr, &master);

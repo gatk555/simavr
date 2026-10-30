@@ -1,6 +1,7 @@
 #include "tests.h"
 #include "sim_avr.h"
 #include "avr_ioport.h"
+#include <stdio.h>
 
 static avr_irq_t *twiddle_irq;
 
@@ -11,14 +12,17 @@ static void reg_write(struct avr_irq_t *irq, uint32_t value, void *param)
     static int count;
     uint32_t   flag;
 
-    /* Set the output flag on the first three calls. */
+    /* Set the output flag on the first two calls. */
 
-    flag = (++count < 2) ? AVR_IOPORT_OUTPUT : 0;
+    if (count++ < 2)
+		flag = AVR_IOPORT_OUTPUT | AVR_IOPORT_PORT_OV;
+	else
+		flag = AVR_IOPORT_NO_OV;
     avr_raise_irq(twiddle_irq, (twiddle_irq->value ^ 1) | flag);
 }
 
 int main(int argc, char **argv) {
-    static const char *expected = " 0 0 1021 102210 CB1\r\n";
+    static const char *expected = " 0 0 0 121 102210 CB1\r\n";
     avr_t             *avr;
 
     tests_init(argc, argv);

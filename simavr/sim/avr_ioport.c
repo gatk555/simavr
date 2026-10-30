@@ -62,46 +62,66 @@ avr_ioport_read(
 		void * param)
 {
 	avr_ioport_t * p = (avr_ioport_t *)param;
-	uint8_t ddr = avr->data[p->r_ddr];
-	uint8_t v = (avr->data[p->r_pin] & ~ddr) | (avr->data[p->r_port] & ddr);
 
-	avr->data[addr] = v;
-	avr_raise_irq(p->io.irq + IOPORT_IRQ_REG_PIN, v);
-	D(if (avr->data[addr] != v) printf("** PIN%c(%02x) = %02x\r\n", p->name, addr, v);)
-
-	// made to trigger potential watchpoints
-	v = avr_core_watch_read(avr, addr);
-	return v;
+	avr_raise_irq(p->io.irq + IOPORT_IRQ_REG_PIN, avr->data[addr]);
+	return avr_core_watch_read(avr, addr);	// Trigger potential watchpoints.
 }
+
+// Decide IRQ value to be raised on a pin for a PORT or DDR register change.
+
+static uint32_t
+avr_ioport_irqval(
+   avr_ioport_t * p,
+   int            bit)
+{
+	avr_t * avr = p->io.avr;
+
+	/*printf("Pin %c%d ddr %#x, effective %#x, port %#x, effective %#x\n",
+	   p->name, bit, avr->data[p->r_ddr], p->effective_ddr,
+	   avr->data[p->r_port], p->effective_port);
+	*/
+	if (p->effective_ddr & (1 << bit)) {
+		// Set the output value if the pin is marked as output.
+
+		return ((p->effective_port >> bit) & 1) |
+				AVR_IOPORT_OUTPUT | AVR_IOPORT_LOCAL;
+	}
+	if (p->external.pull_mask & (1 << bit)) {
+		// If there is an 'external' pullup, set it.
+
+		return ((p->external.pull_value >> bit) & 1) |
+				AVR_IOPORT_OUTPUT | AVR_IOPORT_WEAK | AVR_IOPORT_LOCAL;
+	}
+	if (((p->effective_port >> bit) & 1) &&
+		(!p->pud.reg || avr_regbit_get(avr, p->pud) == 0)) {
+		// GPIO pullup.
+
+		return 1 | AVR_IOPORT_OUTPUT | AVR_IOPORT_WEAK | AVR_IOPORT_LOCAL;
+	}
+	return ((avr->data[p->r_pin] >> bit) & 1) |
+			AVR_IOPORT_OUTPUT | AVR_IOPORT_FLOATING | AVR_IOPORT_LOCAL;
+}
+
+// Port DDR or external pull-ups have changed.
 
 static void
 avr_ioport_update_irqs(
-		avr_ioport_t * p)
+		avr_ioport_t * p,
+		uint8_t        mask)
 {
-	avr_t * avr = p->io.avr;
-	uint8_t ddr = avr->data[p->r_ddr];
+	avr_t    * avr = p->io.avr;
 
-	// Set the PORT value if the pin is marked as output
-	// otherwise, if there is an 'external' pullup, set it
-	// otherwise, if the PORT pin was 1 to indicate an
-	// internal pullup, set that.
-
+	if (!mask)
+		return;
 	for (int i = 0; i < 8; i++) {
-		if (ddr & (1 << i))
-			avr_raise_irq(p->io.irq + i, (avr->data[p->r_port] >> i) & 1);
-		else if (!avr->options.no_pullups) {
-			if (p->external.pull_mask & (1 << i))
-				avr_raise_irq(p->io.irq + i,
-							  (p->external.pull_value >> i) & 1);
-			else if (((avr->data[p->r_port] >> i) & 1) &&
-					 (!p->pud.reg || avr_regbit_get(avr, p->pud) == 0)) {
-				avr_raise_irq(p->io.irq + i, 1);
-			}
-		}
+		// Raise IRQs only for bits that have changed, to avoid overwriting
+		// inputs with weak or floating output.
+
+		if (mask & 1)
+			avr_raise_irq(p->io.irq + i, avr_ioport_irqval(p, i));
+		mask >>= 1;
 	}
-	uint8_t pin = (avr->data[p->r_pin] & ~ddr) | (avr->data[p->r_port] & ddr);
-	pin = (pin & ~p->external.pull_mask) | p->external.pull_value;
-	avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, pin);
+	avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, avr->data[p->r_pin]);
 }
 
 static void
@@ -112,11 +132,15 @@ avr_ioport_write(
 		void * param)
 {
 	avr_ioport_t * p = (avr_ioport_t *)param;
+	uint8_t        prev;
 
-	D(if (avr->data[addr] != v) printf("** PORT%c(%02x) = %02x\r\n", p->name, addr, v);)
+	prev = avr->data[addr];
+	D(if (prev != v) printf("** PORT%c(%02x) = %02x\r\n", p->name, addr, v);)
 	avr_core_watch_write(avr, addr, v);
 	avr_raise_irq(p->io.irq + IOPORT_IRQ_REG_PORT, v);
-	avr_ioport_update_irqs(p);
+	p->effective_port &= p->port_ov;
+	p->effective_port |= v & ~p->port_ov;
+	avr_ioport_update_irqs(p, v ^ prev);
 }
 
 /*
@@ -164,17 +188,43 @@ avr_ioport_ddr_write(
 		void * param)
 {
 	avr_ioport_t * p = (avr_ioport_t *)param;
+	uint8_t        prev;
 
-	D(if (avr->data[addr] != v) printf("** DDR%c(%02x) = %02x\r\n", p->name, addr, v);)
+	prev = avr->data[addr];
+	D(if (prev != v) printf("** DDR%c(%02x) = %02x\r\n", p->name, addr, v);)
 	avr_raise_irq(p->io.irq + IOPORT_IRQ_DIRECTION_ALL, v);
 	avr_core_watch_write(avr, addr, v);
-	avr_ioport_update_irqs(p);
+	p->effective_ddr &= p->ddr_ov;
+	p->effective_ddr |= v & ~p->ddr_ov;
+	avr_ioport_update_irqs(p, v ^ prev);
 }
 
-/*
- * this is our "main" pin change callback, it can be triggered by either the
- * AVR code, or any external piece of code that see fit to do it.
- * Either way, this will raise pin change interrupts, if needed
+/* Byte-wide input callback for IOPORT_IRQ_PIN_ALL_IN. */
+
+void
+avr_ioport_input_notify(
+		struct avr_irq_t * irq,
+		uint32_t value,
+		void * param)
+{
+	avr_ioport_t * p = (avr_ioport_t *)param;
+	avr_t        * avr = p->io.avr;
+	uint8_t        mask;
+
+	mask = 1;
+	for (int i = 0; i < 8; ++i) {
+		if (!(p->effective_ddr & mask))
+			avr_raise_irq(p->io.irq + i,
+						  ((value >> i) & 1) | AVR_IOPORT_LOCAL);
+		mask <<= 1;
+	}
+	avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, avr->data[p->r_pin]);
+}
+
+/* The pin change callback: it can be triggered by either the
+ * AVR code, or any external piece of code that sees fit.
+ * Either way, it maintains the correct PIN register contents and
+ * will raise pin change interrupts, if needed.
  */
 void
 avr_ioport_irq_notify(
@@ -184,67 +234,119 @@ avr_ioport_irq_notify(
 {
 	avr_ioport_t * p = (avr_ioport_t *)param;
 	avr_t        * avr = p->io.avr;
-	int            output = value & AVR_IOPORT_OUTPUT;
-	uint8_t        ddr = avr->data[p->r_ddr];
-	uint8_t        mask, new_pin, old_value;
+	uint32_t       mval, nv;
+	uint8_t        mask, emask, old_pin, new_pin;
 
-	if (irq->irq == IOPORT_IRQ_PIN_ALL_IN)
-		mask = 0xff;
-	else
-		mask = (1 << irq->irq);
-	value &= 0xff;
-	if (value && irq->irq != IOPORT_IRQ_PIN_ALL_IN)
-		value = mask;
-	new_pin = (avr->data[p->r_pin] & ~mask) | (value & mask);
-	new_pin = (avr->data[p->r_port] & ddr) | (new_pin & ~ddr);
-	old_value = irq->value;
+	mval = value & 0xff;
+	mask = (1 << irq->irq);
+	if (mval)
+		mval = mask;
 
-	if (output) {
-		uint8_t new_out;
+	/* Handle pin override flags. */
 
-		new_out = (avr->data[p->r_port] & ~mask) | value;
-		if (mask & ddr) {
-			// If the IRQ was marked as Output, do the IO write.
+	if (value & AVR_IOPORT_PORT_OV) {
+		p->port_ov |= mask;
+		if (mval)
+			p->effective_port |= mask;
+		else
+			p->effective_port &= ~mask;
+	}
+	if (value & AVR_IOPORT_DDR_OV) {
+		p->ddr_ov |= mask;
+		if (value & AVR_IOPORT_FORCE)
+			p->effective_ddr |= mask;
+		else
+			p->effective_ddr &= ~mask;
 
-			avr_ioport_write(avr, p->r_port, new_out, p);
-			avr_core_watch_write(avr, p->r_pin, new_pin);
-		} else {
-			/* Set the PORT register so the output will be visible
-			 * when the corresponding DDR bit is set.
-			 * Real hardware does not do this.
-			 */
+		if (!(value & AVR_IOPORT_NO_OV)) {
+			// Continue with internally-generated value.
 
-			avr->data[p->r_port] = new_out;
-			irq->flags |= IRQ_FLAG_NTF_STOP; // Stop further processing of IRQ.
+			nv = avr_ioport_irqval(p, irq->irq);
+			if (nv & AVR_IOPORT_FLOATING) { // Ignore previous PIN bit.
+				if (mval)
+					nv |= 1;
+				else
+					nv &= ~1;
+			}
+			avr_ioport_irq_notify(irq, nv, p);
+			avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, avr->data[p->r_pin]);
 			return;
 		}
-	} else {
-		// Set the real PIN bit.
+	}
+	if (value & AVR_IOPORT_NO_OV) {
+		// Peripheral (partially) releases pin.
 
-		if (irq->irq == IOPORT_IRQ_PIN_ALL_IN) {
-			p->irqing = 1;
-			for (int i = 0; i < 8; ++i)
-				avr_raise_irq(p->io.irq + i, (new_pin >> i) & 1);
-			avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, new_pin);
-			p->irqing = 0;
+		if (!(value & AVR_IOPORT_PORT_OV)) {
+			p->port_ov &= ~mask;
+			p->effective_port &= ~mask;
+			p->effective_port |= (avr->data[p->r_port] & mask);
 		}
-		avr_core_watch_write(avr, p->r_pin, new_pin);
+		if (!(value & AVR_IOPORT_DDR_OV)) {
+			p->ddr_ov &= ~mask;
+			p->effective_ddr &= ~mask;
+			p->effective_ddr |= (avr->data[p->r_ddr] & mask);
+		}
 
-		/* BUG: If DDR bit is set here, there should be no
-		 * interrupt.  But a spurious IRQ call by the user
-		 * is indistinguishable from an internal one
-		 * caused by writing the output port register and
-		 * that should cause an interrupt. Doh!
-		 */
+		// Continue with internally-generated value.
+
+		nv = avr_ioport_irqval(p, irq->irq);
+
+		// FIXME: if the existing value was the result of input, and nv is
+		// weak or floating, do nothing.  That requires tracking the origin
+		// of the current value for each pin.
+
+		if (!(value & AVR_IOPORT_OUTPUT) &&
+			(nv & (AVR_IOPORT_WEAK | AVR_IOPORT_FLOATING))) {
+			// New input overrides, FORCE ensures use of IRQ_FLAG_CHANGE.
+
+			nv = (value & 0xff) | AVR_IOPORT_FORCE;
+		}
+		avr_ioport_irq_notify(irq, nv, param);
+		avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, avr->data[p->r_pin]);
+		return;
 	}
 
+	if (!((value ^ irq->value) & ~AVR_IOPORT_IFLAGS)) {
+		// Different only in internal flags - filter out.
+
+		irq->flags |= IRQ_FLAG_NTF_STOP; // Stop further processing of IRQ.
+		//printf("IRQ %c%d val %#x filtered\n", p->name, irq->irq, value);
+		return;
+	}
+
+	if (value & AVR_IOPORT_OUTPUT) {
+		emask = p->effective_ddr;
+		if (!(p->port_ov & mask) && !(value & AVR_IOPORT_LOCAL))
+			emask = 0; // No port seize.
+		else if (value & (AVR_IOPORT_WEAK | AVR_IOPORT_FLOATING))
+			emask |= mask;
+	} else {
+		if (value & (AVR_IOPORT_FLOATING |
+					 AVR_IOPORT_PORT_OV | AVR_IOPORT_DDR_OV))
+			emask = 0;	// Sanity check, allow FORCE and LOCAL.
+		else
+			emask = ~p->effective_ddr;
+	}
+	emask = emask & mask;
+	if (!emask) {
+		// Ineffective IRQ.
+
+		irq->flags |= IRQ_FLAG_NTF_STOP; // Stop further processing of IRQ.
+		//printf("IRQ %c%d val %#x ineffective\n", p->name, irq->irq, value);
+		return;
+	}
+	old_pin = avr->data[p->r_pin];
+	new_pin = (old_pin & ~emask) | (mval & emask);
+	/*printf("IRQ %c%d val %#x PIN %#x -> %#x\n",
+		   p->name, irq->irq, value, old_pin, new_pin);
+	 */
+	avr_core_watch_write(avr, p->r_pin, new_pin);
+	if (!(value & AVR_IOPORT_LOCAL))
+		avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, new_pin);
+
+	// Pin change interrupt?
+
 	if (p->r_pcint) {
-		// Ignore lingering copy of AVR_IOPORT_OUTPUT, or
-		// differing non-zero values.
-
-		if (!value == !(old_value & 0xff))
-			return;
-
 		// if the pcint bit is on, try to raise it
 
 		int raisedata = avr->data[p->r_pcint];
@@ -259,23 +361,15 @@ avr_ioport_irq_notify(
 		else if (iShift < 0)
 			raisedata >>= -iShift;
 
-		int raise = raisedata & mask;
-		if (raise)
+		if (raisedata & mask & (old_pin ^ new_pin))
 			avr_raise_interrupt(avr, &p->pcint);
 	}
-}
 
-static void
-avr_ioport_reset(
-		avr_io_t * port)
-{
-	avr_ioport_t * p = (avr_ioport_t *)port;
+	// Hide the internal flags.
 
-	if (p->io.irq) { // PORTA is dummy in atmega8
-		for (int i = 0; i < IOPORT_IRQ_PIN_ALL; i++)
-			avr_irq_register_notify(p->io.irq + i, avr_ioport_irq_notify, p);
-		avr_irq_register_notify(p->io.irq + IOPORT_IRQ_PIN_ALL_IN,
-								avr_ioport_irq_notify, p);
+	if (value & AVR_IOPORT_IFLAGS) {
+		irq->value = value & ~AVR_IOPORT_IFLAGS;	// New IRQ value.
+		irq->flags |= IRQ_FLAG_CHANGE;				// Force it.
 	}
 }
 
@@ -287,61 +381,82 @@ avr_ioport_ioctl(
 {
 	avr_ioport_t * p = (avr_ioport_t *)port;
 	avr_t * avr = p->io.avr;
-	int res = -1;
 
 	// all IOCTls require some sort of valid parameter, bail if not
 	if (!io_param)
 		return -1;
 
-	switch(ctl) {
-		case AVR_IOCTL_IOPORT_GETIRQ_REGBIT: {
-			avr_ioport_getirq_t * r = (avr_ioport_getirq_t*)io_param;
+	if (ctl == AVR_IOCTL_IOPORT_GETIRQ_REGBIT) {
+		avr_ioport_getirq_t * r = (avr_ioport_getirq_t*)io_param;
 
-			if (r->bit.reg == p->r_port || r->bit.reg == p->r_pin || r->bit.reg == p->r_ddr) {
-				// it's us ! check the special case when the "all pins" irq is requested
-				int o = 0;
-				if (r->bit.mask == 0xff)
-					r->irq[o++] = &p->io.irq[IOPORT_IRQ_PIN_ALL];
-				else {
-					// otherwise fill up the ones needed
-					for (int bi = 0; bi < 8; bi++)
-						if (r->bit.mask & (1 << bi))
-							r->irq[o++] = &p->io.irq[r->bit.bit + bi];
-				}
-				if (o < 8)
-					r->irq[o] = NULL;
-				return o;
+		if (r->bit.reg == p->r_port || r->bit.reg == p->r_pin ||
+			r->bit.reg == p->r_ddr) {
+			int o = 0;
+
+			// It's us! Check whether the "all pins" irq is requested.
+
+			if (r->bit.mask == 0xff)
+				r->irq[o++] = &p->io.irq[IOPORT_IRQ_PIN_ALL];
+			else {
+				// otherwise fill up the ones needed
+				for (int bi = 0; bi < 8; bi++)
+					if (r->bit.mask & (1 << bi))
+						r->irq[o++] = &p->io.irq[r->bit.bit + bi];
 			}
-		}	break;
-		default: {
-			/*
-			 * Return the port state if the IOCTL matches us.
-			 */
-			if (ctl == AVR_IOCTL_IOPORT_GETSTATE(p->name)) {
-				avr_ioport_state_t state = {
-					.name = p->name,
-					.port = avr->data[p->r_port],
-					.ddr = avr->data[p->r_ddr],
-					.pin = avr->data[p->r_pin],
-				};
-				if (io_param)
-					*((avr_ioport_state_t*)io_param) = state;
-				res = 0;
-			}
-			/*
-			 * Set the default IRQ values when pin is set as input
-			 */
-			if (ctl == AVR_IOCTL_IOPORT_SET_EXTERNAL(p->name) &&
-				!avr->options.no_pullups) {
-				avr_ioport_external_t * m = (avr_ioport_external_t*)io_param;
-				p->external.pull_mask = m->mask;
-				p->external.pull_value = m->value;
-				res = 0;
-			}
+			if (o < 8)
+				r->irq[o] = NULL;
+			return o;
 		}
-	}
+	} else if (ctl == AVR_IOCTL_IOPORT_GETSTATE(p->name)) {
+		avr_ioport_state_t state = {
+			.name = p->name,
+			.port = avr->data[p->r_port],
+			.ddr = avr->data[p->r_ddr],
+			.pin = avr->data[p->r_pin],
+		};
 
-	return res;
+		// The IOCTL matches us, return the port state.
+
+		if (io_param)
+			*((avr_ioport_state_t*)io_param) = state;
+		return 0;
+	} else if (ctl == AVR_IOCTL_IOPORT_SET_EXTERNAL(p->name)) {
+		avr_ioport_external_t * m = (avr_ioport_external_t*)io_param;
+		uint8_t					c_mask;
+
+		// Set the default weak IRQ values when pin is set as input.
+
+		c_mask = p->external.pull_value ^ m->value;
+		c_mask &= p->external.pull_mask & m->mask;
+		c_mask |= p->external.pull_mask ^ m->mask;
+		p->external.pull_mask = m->mask;
+		p->external.pull_value = m->value;
+		avr_ioport_update_irqs(p, c_mask);
+		return 0;
+	}
+	return -1;
+}
+
+static void
+avr_ioport_reset(
+		avr_io_t * port)
+{
+	avr_ioport_t * p = (avr_ioport_t *)port;
+
+	p->port_ov = 0;
+	p->effective_port = 0;
+	p->ddr_ov = 0;
+	p->effective_ddr = 0;
+
+	if (!p->io.irq)
+		return;		// PORTA is dummy in atmega8 and 48.
+	for (int i = 0; i < IOPORT_IRQ_PIN_ALL; i++) {
+		avr_irq_register_notify(p->io.irq + i, avr_ioport_irq_notify, p);
+		avr_raise_irq(p->io.irq + i, AVR_IOPORT_FLOATING | AVR_IOPORT_LOCAL);
+	}
+	avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, 0);
+	avr_irq_register_notify(p->io.irq + IOPORT_IRQ_PIN_ALL_IN,
+					avr_ioport_input_notify, p);
 }
 
 static const char * irq_names[IOPORT_IRQ_COUNT] = {
@@ -382,8 +497,10 @@ void avr_ioport_init(avr_t * avr, avr_ioport_t * p)
 
 	for (int i = 0; i < IOPORT_IRQ_REG_PIN; i++) {
 		p->io.irq[i].flags |= IRQ_FLAG_FILTERED;
-		if (i < IOPORT_IRQ_PIN_ALL)
+		if (i < IOPORT_IRQ_PIN_ALL) {
 			p->io.irq[i].flags &= ~IRQ_FLAG_INIT;
+			p->io.irq[i].value = AVR_IOPORT_FLOATING;
+		}
 	}
 	avr_register_io_write(avr, p->r_port, avr_ioport_write, p);
 	avr_register_io_read(avr, p->r_pin, avr_ioport_read, p);

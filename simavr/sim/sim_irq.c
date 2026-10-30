@@ -202,39 +202,49 @@ avr_irq_unregister_notify(
 }
 
 void
-avr_raise_irq_float(
+avr_raise_irq(
 		avr_irq_t * irq,
-		uint32_t value,
-		int floating)
+		uint32_t value)
 {
+	uint32_t output, old_value;
+
 	if (!irq)
 		return;
-	if (irq->flags & IRQ_FLAG_STRONG)
-		return;
-	uint32_t output = (irq->flags & IRQ_FLAG_NOT) ? !value : value;
+	output = (irq->flags & IRQ_FLAG_NOT) ? !value : value;
+	old_value = irq->value;
 	// if value is the same but it's the first time, raise it anyway
 	if (irq->value == output &&
 			(irq->flags & IRQ_FLAG_FILTERED) && !(irq->flags & IRQ_FLAG_INIT))
 		return;
-	irq->flags &= ~(IRQ_FLAG_INIT | IRQ_FLAG_FLOATING);
-	if (floating)
-		irq->flags |= IRQ_FLAG_FLOATING;
+	irq->flags &= ~IRQ_FLAG_INIT;
 	avr_irq_hook_t *hook = irq->hook;
 	while (hook) {
 		avr_irq_hook_t * next = hook->next;
-			// prevents reentrance / endless calling loops
-		if (hook->busy == 0) {
+
+		if (hook->busy) {
+			// Prevent reentrance / endless calling loops.
+
+			AVR_LOG(irq->pool ? irq->pool->avr : NULL, LOG_WARNING,
+					"Suppressed nesting of IRQ %s\n", irq->name);
+		} else {
 			hook->busy++;
 			if (hook->notify) {
 				hook->notify(irq, output,  hook->param);
-				if (irq->flags & IRQ_FLAG_NTF_STOP) {
-					irq->flags &= ~IRQ_FLAG_NTF_STOP;
-					hook->busy--;
-					return; //Stop immediately, leaving irq->value untouched
+				if (irq->flags & (IRQ_FLAG_NTF_STOP | IRQ_FLAG_CHANGE)) {
+					if (irq->flags & IRQ_FLAG_NTF_STOP) {
+						irq->flags &= ~IRQ_FLAG_NTF_STOP;
+						hook->busy--;
+						return; //Stop immediately, leave irq->value untouched.
+					}
+					if (irq->flags & IRQ_FLAG_CHANGE) {
+						irq->flags &= ~IRQ_FLAG_CHANGE;
+						output = irq->value;	// Ugly!
+						irq->value = old_value;;
+					}
 				}
 			}
 			if (hook->chain)
-				avr_raise_irq_float(hook->chain, output, floating);
+				avr_raise_irq(hook->chain, output);
 			hook->busy--;
 		}
 		hook = next;
@@ -243,14 +253,6 @@ avr_raise_irq_float(
 	// can themselves compare for old/new values between their parameter
 	// they are passed (new value) and the previous irq->value
 	irq->value = output;
-}
-
-void
-avr_raise_irq(
-		avr_irq_t * irq,
-		uint32_t value)
-{
-	avr_raise_irq_float(irq, value, !!(irq->flags & IRQ_FLAG_FLOATING));
 }
 
 void

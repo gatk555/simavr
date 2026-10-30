@@ -54,7 +54,7 @@ int main(void)
 	// This does not test SBI behaviour because GIFR is outside
 	// the usable range, but still checks flage clearing.
 
-	DDRB = 0xff;	// Output
+	DDRB = 0xff;	// Output: sets EXT0 flag 0x40 in GIFR
 
 	// Enable pin change interrupts on the high bits of both ports.
 
@@ -62,13 +62,13 @@ int main(void)
 	PCMSK0 = PCMSK1 = 0x80; // Pin PB7 does not actually exist!
 	PORTA = 0x80;	// Raise interrupts.
 	PORTB = 0x80;
-	PORTA = GIFR;   // PORTA == 0x30
+	PORTA = GIFR;   // PORTA == 0x70
 	GIFR = 0x10;
-	PORTA = GIFR;   // PORTA == 0x20
+	PORTA = GIFR;   // PORTA == 0x50
 	PORTA = 0x80;	// Re-raise interrupt.
-	PORTA = GIFR;   // PORTA == 0x30
+	PORTA = GIFR;   // PORTA == 0x70
 	GIFR = 0x20;
-	PORTA = GIFR;   // PORTA == 0x10
+	PORTA = GIFR;   // PORTA == 0x50
 
     sleep_cpu();
 }

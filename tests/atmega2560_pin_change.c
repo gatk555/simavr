@@ -48,6 +48,8 @@ ISR(PCINT2_vect)
     buffer[interrupts++] = '2';
 }
 
+/* Pin change interrupt pins PB0-7, PE0, PJ0-6 and PK0-7. */
+
 int main()
 {
     stdout = &mystdout;
@@ -56,12 +58,12 @@ int main()
 
     sei();
 
-    /* Test for interrupt caused external (timer) peripheral: no interrupt. */
+    /* Test for interrupt caused external (timer) peripheral. */
 
-    PORTA = 0xff;                  // Triggers output to PORTB/4, no output.
-    PORTB = 0;                     // Toggle fake output bit back to zero.
-    DDRB = 0xff;                   // Set ports for output.
     buffer[interrupts++] = ' ';
+    PORTA = 0xff;                  // Triggers weak output to PORTB/4 output.
+    buffer[interrupts++] = ' ';
+    DDRB = 0xff;                   // Set ports for output.
 
     /* Test for interrupt caused external (timer) peripheral: interrupts. */
 
@@ -72,15 +74,15 @@ int main()
     DDRJ = 0xff;
     DDRK = 0xff;
     PORTB = 0x20;                  // Interrupt
-    PORTE = 0xff;                  // No interrupt
-    PORTJ = 0x20;                  // No interrupt
-    PORTK = 0x20;                  // No interrupt
+    PORTE = 0xff;                  // No interrupt - masked
+    PORTJ = 0x20;                  // No interrupt - masked
+    PORTK = 0x20;                  // No interrupt - masked
     buffer[interrupts++] = ' ';
     PORTB = 0x22;                  // No interrupt
     PCMSK1 = 0x7f;
     PCMSK2 = 0x7f;
     PORTE = 0xfe;                  // Interrupt
-    PORTB = 0x32;                  // Interrupt
+    PORTB = 0x32;                  // No interrupt - pin forced.
     PORTK = 0x00;                  // Interrupt
     PORTJ = 0x01;                  // Interrupt
     cli();
@@ -100,7 +102,7 @@ int main()
 
     /* Show that normal GPIO input works. */
 
-    DDRB = 0xff;                   // Set ports for output.
+    DDRB = 0x0;					   // Set ports for input.
     PORTA = 1;                     // Triggers input to PORTB/4
 
     cli();

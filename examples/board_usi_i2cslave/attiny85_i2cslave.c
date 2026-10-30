@@ -1,10 +1,10 @@
 #include <avr/io.h>
 #include <avr/interrupt.h>
 #include <avr/sleep.h>
-#include <util/delay.h>
 
 #include "avr_mcu_section.h"
 AVR_MCU(F_CPU, "attiny85");
+
 // Use a General Purpose I/O Register as a "virtual UART"
 static int v_putchar(char c)
 {
@@ -20,22 +20,26 @@ static int v_puts(char *s)
 	return 0;
 }
 
-/*******************************************************************************
+/******************************************************************************
  * Callbacks and data handling
  */
 
 typedef enum {
-    USII2CSLV_WAITING,
-    USII2CSLV_RECEIVING_ADDRESS,
-    USII2CSLV_ACKING_ADDRESS_FOR_TX,
-    USII2CSLV_SENDING_DATA,
-    USII2CSLV_RECEIVING_ACK_FOR_TX,
-    USII2CSLV_ACKING_GEN_CALL,
-    USII2CSLV_ACKING_RX_DATA,
-    USII2CSLV_RECEIVING_DATA
+	USII2CSLV_WAITING,
+	USII2CSLV_RECEIVING_ADDRESS,
+	USII2CSLV_ACKING_ADDRESS_FOR_TX,
+	USII2CSLV_SENDING_DATA,
+	USII2CSLV_RECEIVING_ACK_FOR_TX,
+	USII2CSLV_ACKING_GEN_CALL,
+	USII2CSLV_ACKING_RX_DATA,
+	USII2CSLV_RECEIVING_DATA
 } UsiI2cSlv_TrfState_t;
 
 static volatile UsiI2cSlv_TrfState_t i2cStatus;
+
+//AVR_MCU_VCD_SRAM_8(i2cStatus, (void *)&i2cStatus); // Debug state machine.
+//AVR_MCU_VCD_FILE("", 1);
+
 static const uint8_t i2cAddress = 0x42;
 
 //Set i2cRxBuffer or i2cTxBuffer to NULL pointers to disable rx from or tx to master
@@ -96,7 +100,7 @@ static inline void rcvDoneCallback(void) {
 			}
 			loopBufDatLen = rxCount;
 		}
-        PORTB ^= (1 << PB1); //Toggle PB1
+		PORTB ^= (1 << PB1); //Toggle PB1
 		rxCount = 0; //Reset counter
 	}
 }
@@ -142,7 +146,7 @@ static inline void UsiI2cSlv_InitPins(void)
 	// Configuring the pins as inputs
     DDR_USI  &= ~(_BV(PORT_USI_SDA) | _BV(PORT_USI_SCL));
 	// Setting the pins pulled-up
-    PORT_USI |=  _BV(PORT_USI_SDA);// | _BV(PORT_USI_SCL); leave SCL out for simulation
+    PORT_USI |=  _BV(PORT_USI_SDA) | _BV(PORT_USI_SCL);
 }
 
 static inline void UsiI2cSlv_InitPeri(void)
@@ -194,8 +198,9 @@ ISR(USI_START_VECTOR)
 			(0 << USICLK) | //Clock Strobe (software trigger)
 			(0 << USITC); //Software Clock Strobe
 	// Clear all status flags and reset overflow counter
+    // "Hardware" has already pulled down SCL, so the count starts at one.
     USISR = (1 << USISIF) | (1 << USIOIF) | (1 << USIPF) |
-			(1 << USIDC) | (0x0 << USICNT0);
+			(1 << USIDC) | (0x1 << USICNT0);
 	USI_START_VECTOR_EXIT:
 	UsiI2cSlv_CheckLastTrf();
 }
@@ -204,10 +209,10 @@ static inline void SET_USI_TO_SEND_ACK(UsiI2cSlv_TrfState_t newStatus)
 {
 	i2cStatus = newStatus;
 	USIDR	=	0;
-	PORT_USI&= ~_BV(PORT_USI_SDA);
+	PORT_USI &= ~_BV(PORT_USI_SDA);
 	DDR_USI	|=	_BV(PORT_USI_SDA);
-	USISR	=	(0 << USISIF)  | (1 << USIOIF) | (1 << USIPF) |
-				(1 << USIDC)| (0x0E << USICNT0);
+	USISR	=	(0 << USISIF) | (1 << USIOIF) | (1 << USIPF) |
+				(1 << USIDC)| (0x0F << USICNT0);
 }
 
 static inline void SET_USI_TO_RECEIVE_ACK()
@@ -215,9 +220,8 @@ static inline void SET_USI_TO_RECEIVE_ACK()
 	i2cStatus = USII2CSLV_RECEIVING_ACK_FOR_TX;
 	DDR_USI	&= ~(1 << PORT_USI_SDA);
 	PORT_USI|=	_BV(PORT_USI_SDA);
-	USIDR	=	0;
-	USISR	=	(0 << USISIF)   | (1 << USIOIF) | (1 << USIPF) |
-				(1 << USIDC) | (0x0E << USICNT0);
+	USISR	=	(0 << USISIF) | (1 << USIOIF) | (1 << USIPF) |
+		(1 << USIDC) | (0x0F << USICNT0);
 }
 
 static inline void SET_USI_TO_TWI_START_CONDITION_MODE()
@@ -225,23 +229,24 @@ static inline void SET_USI_TO_TWI_START_CONDITION_MODE()
 	i2cStatus = USII2CSLV_WAITING;
     DDR_USI &= ~(1 << PORT_USI_SDA);
 	PORT_USI|=	_BV(PORT_USI_SDA);
+	// Clear all status flags except StartCond and reset overflow counter
+    USISR = (0 << USISIF) | (1 << USIOIF) | (1 << USIPF) |
+			(1 << USIDC) | (0x0 << USICNT0);
     USICR = (1 << USISIE) | //Enable Start condfition interrupt
 			(0 << USIOIE) | //DIsable Overflow interrupt
 			(1 << USIWM1) | (0 << USIWM0) | //Normal 2 wire mode
             (1 << USICS1) | (0 << USICS0) | //External clock source (+ve trigger)
 			(0 << USICLK) | //Clock Strobe (software trigger)
 			(0 << USITC); //Software Clock Strobe
-	// Clear all status flags except StartCond and reset overflow counter
-    USISR = (0 << USISIF) | (1 << USIOIF) | (1 << USIPF) |
-			(1 << USIDC) | (0x0 << USICNT0);
 }
 
 static inline void SET_USI_TO_SEND_DATA()
 {
-	i2cStatus = USII2CSLV_SENDING_DATA;
+    i2cStatus = USII2CSLV_SENDING_DATA;
     DDR_USI |= (1 << PORT_USI_SDA);
+	// Set count to 1 as one bit is already on SDA and will clocked on release.
     USISR    = (0 << USISIF)    | (1 << USIOIF) |
-               (1 << USIPF) | ( 1 << USIDC) | ( 0x0 << USICNT0 );
+               (1 << USIPF) | ( 1 << USIDC) | ( 0x1 << USICNT0 );
 }
 
 static inline void SET_USI_TO_RECEIVE_DATA()
@@ -249,8 +254,9 @@ static inline void SET_USI_TO_RECEIVE_DATA()
 	i2cStatus = USII2CSLV_RECEIVING_DATA;
 	DDR_USI &= ~(1 << PORT_USI_SDA);
 	PORT_USI|=	_BV(PORT_USI_SDA);
+	// Set count to 1 as one bit is already on SDA and will clocked on release.
 	USISR	=	(0 << USISIF)   | (1 << USIOIF) | (1 << USIPF) |
-				(1 << USIDC) | (0x0 << USICNT0);
+				(1 << USIDC) | (0x1 << USICNT0);
 }
 
 ISR(USI_OVERFLOW_VECTOR)
@@ -281,7 +287,7 @@ ISR(USI_OVERFLOW_VECTOR)
 		SET_USI_TO_TWI_START_CONDITION_MODE();
 		break;
 	case (USII2CSLV_RECEIVING_ACK_FOR_TX):
-		if (USIDR) {	// Got a NACK from master
+		if (USIDR & 1) {	// Got a NACK from master
 			txCount--; //Last byte not taken
 			txDoneCallback();
 			SET_USI_TO_TWI_START_CONDITION_MODE();
