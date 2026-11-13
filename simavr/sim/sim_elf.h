@@ -56,6 +56,14 @@ typedef struct fw_chunk {
 	uint8_t          data[1];	// Actually defined by 'size', above.
 } fw_chunk_t;
 
+// Run-time copy of the ELF mmcu section.
+
+struct mmcu_data {
+	struct avr_userdata  head;
+	uint32_t			 count;
+	uint8_t				 data[];
+};
+
 /* A parsed firmware file. */
 
 typedef struct elf_firmware_t {
@@ -92,6 +100,7 @@ typedef struct elf_firmware_t {
 	char *		dwarf_file;	// Must be dynamically allocated.
 #endif
 	char *		file_name;	// Internal use.
+	struct mmcu_data     *mmcu_section;
 } elf_firmware_t ;
 
 /* The structure *firmware must be pre-initialised to zero, then optionally

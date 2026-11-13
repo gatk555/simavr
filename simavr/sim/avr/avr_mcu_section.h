@@ -66,7 +66,12 @@ enum {
 	AVR_MMCU_TAG_VCD_SRAM_16,
 	AVR_MMCU_TAG_VCD_IO_IRQ,
 	AVR_MMCU_TAG_PORT_EXTERNAL_PULL,
+	AVR_MMCU_TAG_KEEP,
 };
+
+/* Values that may be written to a command port, set with
+ * AVR_MMCU_TAG_SIMAVR_COMMAND.
+ */
 
 enum {
 	SIMAVR_CMD_NONE = 0,
@@ -75,6 +80,23 @@ enum {
 	SIMAVR_CMD_UART_LOOPBACK,
 	SIMAVR_CMD_EXIT_CODE_0,
 	SIMAVR_CMD_EXIT_CODE_1,
+};
+
+/* AVR_MMCU_TAG_KEEP is a generic tag that indicates to the ELF parser
+ * that a copy of the MMCU section should be retained for use
+ * during simulation. The data should look like the structure below,
+ * and be identified by a subtag.
+ */
+
+struct avr_mmcu_kept {
+	uint8_t  tag;
+	uint8_t  len;
+	uint8_t  subtag;
+};
+
+enum {
+	SIMAVR_SUBTYPE_STRING,
+	SIMAVR_SUBTYPE_VF_PRINTF, // See examples/parts/v_printf.[hc]
 };
 
 #if __AVR__
@@ -87,14 +109,6 @@ enum {
  */
 
 const uint8_t _MMCU_ __attribute__((weak)) _mmcu[] = { AVR_MMCU_TAG, 0 };
-
- /*
- * WARNING. Due to newer GCC being stupid, they introduced a bug that
- * prevents us introducing variable length strings in the declaration
- * of structs. Worked for a million years, and no longer.
- * So the new method declares the string as fixed size, and the parser
- * is forced to skip the zeroes in padding. Dumbo.
- */
 
 struct avr_mmcu_long_t {
 	uint8_t tag;

@@ -190,6 +190,8 @@ void
 avr_terminate(
 		avr_t * avr)
 {
+	struct avr_userdata *udp;
+
 	if (avr->custom.deinit)
 		avr->custom.deinit(avr, avr->custom.data);
 	if (avr->gdb) {
@@ -204,13 +206,18 @@ avr_terminate(
 
 	if (avr->flash) free(avr->flash);
 	if (avr->data) free(avr->data);
+	avr->flash = avr->data = NULL;
+
 	if (avr->io_console_buffer.buf) {
 		avr->io_console_buffer.len = 0;
 		avr->io_console_buffer.size = 0;
 		free(avr->io_console_buffer.buf);
 		avr->io_console_buffer.buf = NULL;
 	}
-	avr->flash = avr->data = NULL;
+	for (udp = avr->userdata; udp; udp = avr->userdata) {
+		avr->userdata = udp->next;
+		free(udp);
+	}
 }
 
 void

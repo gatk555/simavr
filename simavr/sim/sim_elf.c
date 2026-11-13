@@ -301,6 +301,7 @@ avr_load_firmware(
 	}
 	avr_set_command_register(avr, firmware->command_register_addr);
 	avr_set_console_register(avr, firmware->console_register_addr);
+	avr->userdata = (struct avr_userdata *)firmware->mmcu_section;
 
 	// rest is initialization of the VCD file
 	if (firmware->tracecount == 0)
@@ -430,17 +431,19 @@ avr_load_firmware(
 }
 
 #ifdef HAVE_LIBELF
-static void
+static int
 elf_parse_mmcu_section(
 		elf_firmware_t * firmware,
 		uint8_t * src,
 		uint32_t size)
 {
-//	hdump(".mmcu", src, size);
+	int keep = 0;
+
 	while (size) {
 		uint8_t tag = *src++;
 		uint8_t ts = *src++;
 		int next = size > 2 + ts ? 2 + ts : size;
+
 	//	printf("elf_parse_mmcu_section %2d, size %2d / remains %3d\n",
 	//			tag, ts, size);
 		switch (tag) {
@@ -532,51 +535,15 @@ elf_parse_mmcu_section(
 			case AVR_MMCU_TAG_SIMAVR_CONSOLE: {
 				firmware->console_register_addr = src[0] | (src[1] << 8);
 			}	break;
+			case AVR_MMCU_TAG_KEEP: {
+				keep = 1; // Contents required during execution.
+			}	break;
 		}
 		size -= next;
 		src += next - 2; // already incremented
 	}
+	return keep;
 }
-
-#if 0
-static int
-elf_copy_segment(int fd, Elf32_Phdr *php, uint8_t **dest)
-{
-	int rv;
-
-	if (*dest == NULL)
-		*dest = malloc(php->p_filesz);
-	if (!*dest)
-		return -1;
-
-	lseek(fd, php->p_offset, SEEK_SET);
-	rv = read(fd, *dest, php->p_filesz);
-	if (rv != php->p_filesz) {
-		AVR_LOG(NULL, LOG_ERROR,
-				"Got %d when reading %d bytes for %x at offset %d "
-				"from ELF file\n",
-				rv, php->p_filesz, php->p_vaddr, php->p_offset);
-		return -1;
-	}
-	AVR_LOG(NULL, LOG_DEBUG, "ELF: Loaded %d bytes at %x\n",
-			php->p_filesz, php->p_vaddr);
-	return 0;
-}
-
-static int
-elf_handle_segment(int fd, Elf32_Phdr *php, uint8_t **dest, const char *name)
-{
-	if (*dest) {
-		AVR_LOG(NULL, LOG_ERROR,
-				"Unexpected extra %s data: %d bytes at %x.\n",
-				name, php->p_filesz, php->p_vaddr);
-		return -1;
-	} else {
-		elf_copy_segment(fd, php, dest);
-		return 0;
-	}
-}
-#endif
 
 /* The structure *firmware must be pre-initialised to zero, then optionally
  * tracing and VCD information may be added.
@@ -702,7 +669,16 @@ elf_read_firmware(
 		if (name && !strcmp(name, ".mmcu")) {
 			Elf_Data *s = elf_getdata(scn, NULL);
 
-			elf_parse_mmcu_section(firmware, s->d_buf, s->d_size);
+			if (elf_parse_mmcu_section(firmware, s->d_buf, s->d_size)) {
+				firmware->mmcu_section =
+					malloc(sizeof (struct mmcu_data) + s->d_size);
+				if (firmware->mmcu_section) {
+					firmware->mmcu_section->head.next = NULL;
+					firmware->mmcu_section->head.tag = SIMAVR_MMCU_COPY;
+					firmware->mmcu_section->count = s->d_size;
+					memcpy(firmware->mmcu_section->data, s->d_buf, s->d_size);
+				}
+			}
 			if (shdr.sh_addr < 0x860000)
 				AVR_LOG(NULL, LOG_WARNING,
 						"Warning: ELF .mmcu section at %x may be loaded.\n",

@@ -44,6 +44,15 @@ extern "C" {
 
 typedef uint32_t avr_flashaddr_t;
 
+/* Users may decorate an AVR instance with these. */
+
+struct avr_userdata {
+	struct avr_userdata *next;
+	enum avr_data_tag {
+		SIMAVR_MMCU_COPY,       // Copy of .mmcu section inserted by sim_elf.c.
+	}                    tag;
+};
+
 /* Functions called when I/O registers are modified. */
 
 struct avr_t;
@@ -187,6 +196,7 @@ typedef void (*avr_run_t)(
  */
 typedef struct avr_t {
 	const char *	 	mmcu;	// name of the AVR
+	struct avr_userdata *userdata;
 	// these are filled by sim_core_declare from constants in /usr/lib/avr/include/avr/io*.h
 	uint16_t			ioend;
 	uint16_t 			ramend;
