@@ -49,7 +49,8 @@ typedef uint32_t avr_flashaddr_t;
 struct avr_userdata {
 	struct avr_userdata *next;
 	enum avr_data_tag {
-		SIMAVR_MMCU_COPY,       // Copy of .mmcu section inserted by sim_elf.c.
+		SIMAVR_MMCU_COPY,		// Copy of .mmcu section inserted by sim_elf.c.
+		VS_PRINTF_TABLE,		// See examples/parts/vprintf.[hc].
 	}                    tag;
 };
 

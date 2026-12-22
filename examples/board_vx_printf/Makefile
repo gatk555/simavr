@@ -1,5 +1,6 @@
 #
 # 	Copyright 2008-2011 Michel Pollet <buserror@gmail.com>
+# 	Copyright 2016 Giles Atkinson
 #
 #	This file is part of simavr.
 #
@@ -17,8 +18,11 @@
 #	along with simavr.  If not, see <http://www.gnu.org/licenses/>.
 
 target=	test_vx_printf
-firm_src = ${wildcard at*.c}
-firmware = ${firm_src:.c=.axf}
+firm_src =  ${wildcard at*.c}
+cfirmware =  ${firm_src:.c=.axf}
+firm_asrc = ${wildcard at*.S}
+afirmware = ${firm_asrc:.S=.axf}
+firmware =   ${cfirmware} ${afirmware}
 simavr = ../../
 
 IPATH = .
@@ -29,18 +33,26 @@ IPATH += ${simavr}/simavr/sim
 VPATH = .
 VPATH += ../parts
 
-all: obj atmega8_vf_printf.axf ${target}
+all: obj ${target} ${firmware}
 
-atmega8_vf_printf.axf: atmega8_vf_printf.c ../parts/vx_printf.h
+${cfirmware}: ../parts/vx_printf.h
+${afirmware}: ../parts/vx_printf_asm.h
+
+# This is hideous.  There should be a better way ...
+%.o: %.S
+	avr-gcc -E -I../parts $< | tr $$ \\n | avr-as -mmcu=atmega8 -D -g -o $@
+
+%.axf: %.o
+	avr-ld --undefined=_mmcu --section-start=.mmcu=0x910000 -o $@ $<
 
 include ${simavr}/Makefile.common
 
 board = ${OBJ}/${target}.elf
 
-${board} : ${OBJ}/${target}.o ${OBJ}/vx_printf.o
+${board} : ${OBJ}/${target}.o ${OBJ}/vx_printf.o ${firmware}
 
 ${target}: ${board}
 	@echo $@ done
 
 clean: clean-${OBJ}
-	rm -rf *.hex *.a *.axf ${target} *.vcd *~
+	rm -rf *.hex *.o *.a *.axf ${target} *.vcd *~

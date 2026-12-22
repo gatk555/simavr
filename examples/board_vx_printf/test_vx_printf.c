@@ -9,9 +9,37 @@
 
 int main(int argc, char **argv) {
 	avr_t   *avr;
+	char     c, buff[32];
 
-	avr = make_avr_from_file("atmega8_vf_printf.axf");
-	setup_vf_printf(avr);
+	/* The first letter of the argument selects the firmware, and so
+	 * the specific mechanism.
+	 */
+
+	if (argc >= 2 && argv[1][0])
+		c = argv[1][0];
+	else
+		c = 'f';
+	snprintf(buff, sizeof buff, "atmega8_v%c_printf.axf", c);
+	avr = make_avr_from_file(buff);
+	if (!avr)
+		return 1;
+	switch (c) {
+	case 'F':
+	case 'f':
+		setup_vf_printf(avr);
+		break;
+	case 'M':
+	case 'm':
+		setup_vm_printf(avr, buff);
+		break;
+	case 'S':
+	case 's':
+		setup_vs_printf(avr, buff);
+		break;
+	default:
+		fprintf(stderr, "VX_PRINTF variant '%c' does not exist!\n", c);
+		return 1;
+	}
 
 	/* Run ... */
 

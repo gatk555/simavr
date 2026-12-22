@@ -97,6 +97,7 @@ struct avr_mmcu_kept {
 enum {
 	SIMAVR_SUBTYPE_STRING,
 	SIMAVR_SUBTYPE_VF_PRINTF, // See examples/parts/v_printf.[hc]
+	SIMAVR_SUBTYPE_VS_PRINTF,
 };
 
 #if __AVR__

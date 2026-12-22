@@ -34,7 +34,7 @@ but anything that can produce Intel HEX files should work.
 If using <I>gcc-avr</I> with C or C++,
 you will also probably need the C library,
 <I>avr-libc.</I>
-The the <I>libelf</I> and <I>libdwarf</I> libraries are recommended
+The <I>libelf</I> and <I>libdwarf</I> libraries are recommended
 when using <I>gcc-avr</I> but are not essential.
 If another language is used,
 <A href="#mmcu">some features</A>
@@ -91,9 +91,15 @@ If there is no free UART and firmware is in ELF format, any otherwise
 unused I/O register may become an output device that is treated the same way.
 Use the AVR_MCU_SIMAVR_CONSOLE macro from the set described
 <A href="#mmcu">below</A> to set the register.
+<P>
 However, creating output in the firmware may use too much time
 or flash space,
 making another method preferable.
+One such is documented in
+<I><A href="../examples/parts/vx_printf.h">examples/parts/vx_printf.h</A></I>
+with examples
+<A href="../examples/board_vx_printf">here</A>.
+Now it is possible to use printf() in an interrupt handler!
 <P>
 Output may also come from the simulator itself,
 sent to a file (for later display) or as readable text.
@@ -120,7 +126,7 @@ The text format shows the simulation time in milliseconds,
 the name of a traced item and both old and new values.
 <P>
 The file format used is VCD (Value Change Dump),
-the standard used by digital logic simulators:
+the standard used by digital logic simulators;
 it is also used for input.
 The VCD filename and the traced items may be specified
 <A href="#mmcu">in the firmware,</A>
@@ -518,7 +524,7 @@ void ng_data(pvecvaluesall vdata, int numvecs, int ident, void *userdata)
 </PRE>
 The value for these IRQs should be 0 or 1.
 When they are raised by the MCU,
-either of two flag bits may be ORed with 0 or 1 to indicate
+either of two flag bits may be ORed with the basic 0/1 value to indicate
 resistive or non-existent drive:
 AVR_IOPORT_WEAK and AVR_IOPORT_FLOATING.
 A new input value will override the state of such pins,
@@ -628,7 +634,7 @@ and the omission should only be visible if the pins used
 are also linked to unrelated external circuitry.
 
 <H5 id="usb">USB.</H5>
-The USB device controller is like the other communication peripherals:
+The USB device controller is similar:
 the firmware sees its registers, and the program using <I>libsimavr</I>
 plays the USB host, moving packets in and out of the endpoints with IOCTLs.
 See <A href="USB.html">USB in simavr</A>.
